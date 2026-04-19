@@ -1,0 +1,12 @@
+langchain
+langchain-openai
+langchain-groq
+langchain-google-genai
+langchain-experimental
+sqlalchemy
+pymongo
+streamlit
+python-dotenv
+pymysql
+psycopg2-binary
+redis
