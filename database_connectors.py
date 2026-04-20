@@ -4,28 +4,48 @@ import redis
 from config import Config
 
 class DatabaseConnector:
-    def __init__(self, db_type, **kwargs):
+    def __init__(self, db_type, host=None, port=None, user=None, password=None, database=None, url=None, **kwargs):
         self.db_type = db_type
         self.connection = None
+
+        # Use provided parameters or fall back to config
+        self.host = host or getattr(Config, f"{db_type.upper()}_HOST", "localhost")
+        self.port = port or getattr(Config, f"{db_type.upper()}_PORT", 3306 if db_type == 'mysql' else 5432)
+        self.user = user or getattr(Config, f"{db_type.upper()}_USER", "root" if db_type == 'mysql' else "postgres")
+        self.password = password or getattr(Config, f"{db_type.upper()}_PASSWORD", "password")
+        self.database = database or getattr(Config, f"{db_type.upper()}_DATABASE", "test")
+        self.url = url or getattr(Config, f"{db_type.upper()}_URL", "")
+
         self.connect(**kwargs)
 
     def connect(self, **kwargs):
         if self.db_type == 'mysql':
-            uri = f"mysql+pymysql://{Config.MYSQL_USER}:{Config.MYSQL_PASSWORD}@{Config.MYSQL_HOST}:{Config.MYSQL_PORT}/{Config.MYSQL_DATABASE}"
+            if self.url:
+                uri = self.url
+            else:
+                uri = f"mysql+pymysql://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}"
             self.connection = create_engine(uri)
         elif self.db_type == 'postgresql':
-            uri = f"postgresql+psycopg2://{Config.POSTGRES_USER}:{Config.POSTGRES_PASSWORD}@{Config.POSTGRES_HOST}:{Config.POSTGRES_PORT}/{Config.POSTGRES_DATABASE}"
+            if self.url:
+                uri = self.url
+            else:
+                uri = f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}"
             self.connection = create_engine(uri)
         elif self.db_type == 'supabase':
-            if Config.SUPABASE_URL:
-                uri = Config.SUPABASE_URL
+            if self.url:
+                uri = self.url
             else:
-                uri = f"postgresql+psycopg2://{Config.SUPABASE_USER}:{Config.SUPABASE_PASSWORD}@{Config.SUPABASE_HOST}:{Config.SUPABASE_PORT}/{Config.SUPABASE_DATABASE}?sslmode=require"
+                uri = f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}?sslmode=require"
             self.connection = create_engine(uri)
         elif self.db_type == 'mongodb':
-            self.connection = MongoClient(Config.MONGODB_URI)
+            uri = self.url or f"mongodb://{self.host}:{self.port}"
+            self.connection = MongoClient(uri)
         elif self.db_type == 'redis':
-            self.connection = redis.Redis(host=Config.REDIS_HOST, port=Config.REDIS_PORT, password=Config.REDIS_PASSWORD)
+            self.connection = redis.Redis(
+                host=self.host,
+                port=self.port,
+                password=self.password if self.password else None
+            )
         else:
             raise ValueError(f"Unsupported database type: {self.db_type}")
 

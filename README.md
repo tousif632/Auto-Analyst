@@ -26,10 +26,28 @@ A project to connect to various databases (SQL and NoSQL) and query them using n
 
 ## Features
 
-- Connect to databases using credentials from environment variables.
-- Use LLM (Google Gemini) to convert natural language queries to SQL queries.
-- Simple web interface with Streamlit.
+- **Dynamic Database Connections**: Enter your own database credentials directly in the UI
+- **Multiple Database Support**: MySQL, PostgreSQL, Supabase, MongoDB, and Redis
+- **Natural Language Queries**: Use LLM (Google Gemini) to convert natural language to SQL
+- **Real-time Connection Testing**: Test your database connections before querying
+- **Beautiful UI**: Clean Streamlit interface with organized sidebar configuration
 
-## Note
+## Usage
 
-NoSQL query generation is not fully implemented yet. Currently supports SQL databases for text-to-SQL.
+1. **Select Database Type**: Choose from MySQL, PostgreSQL, Supabase, MongoDB, or Redis
+2. **Enter Connection Details**:
+   - For SQL databases: Host, Port, Username, Password, Database Name
+   - For Supabase: Full connection URL
+   - For MongoDB: Connection URI
+   - For Redis: Host, Port, Password
+3. **Test Connection**: Click "Test Connection" to verify credentials
+4. **Query Your Data**: Enter natural language queries like "Show me sales by region" or "Find customers from New York"
+
+1. **Select Database Type**: Choose from MySQL, PostgreSQL, Supabase, MongoDB, or Redis
+2. **Enter Connection Details**:
+   - For SQL databases: Host, Port, Username, Password, Database Name
+   - For Supabase: Full connection URL
+   - For MongoDB: Connection URI
+   - For Redis: Host, Port, Password
+3. **Test Connection**: Click "Test Connection" to verify credentials
+4. **Query Your Data**: Enter natural language queries like "Show me sales by region" or "Find customers from New York"
