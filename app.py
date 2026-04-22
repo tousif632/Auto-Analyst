@@ -74,10 +74,43 @@ if st.sidebar.button("Test Connection"):
         )
         if connector.test_connection():
             st.sidebar.success("✅ Connection successful!")
+            st.session_state.connector = connector
+            st.session_state.show_tables = True
         else:
             st.sidebar.error("❌ Connection failed! Check your credentials.")
     except Exception as e:
         st.sidebar.error(f"❌ Connection error: {str(e)}")
+
+# Display available tables if connection successful
+if "show_tables" in st.session_state and st.session_state.show_tables:
+    st.divider()
+    st.subheader("📊 Available Database Tables")
+    
+    try:
+        llm = LLMIntegration()
+        tables = llm.get_database_tables(st.session_state.connector)
+        
+        if tables:
+            st.write(f"Found **{len(tables)}** tables:")
+            
+            # Create tabs for each table
+            table_tabs = st.tabs(tables)
+            
+            for idx, table_name in enumerate(tables):
+                with table_tabs[idx]:
+                    st.write(f"**Table:** `{table_name}`")
+                    df = llm.get_table_data(st.session_state.connector, table_name, limit=50)
+                    if df is not None:
+                        st.dataframe(df, use_container_width=True)
+                        st.caption(f"Showing first 50 rows | Total columns: {len(df.columns)}")
+                    else:
+                        st.warning("Could not retrieve data from this table.")
+        else:
+            st.info("No tables found in the database.")
+    except Exception as e:
+        st.warning(f"Could not load tables: {str(e)}")
+    
+    st.divider()
 
 # Main query interface
 st.header("Query Your Data")
@@ -86,24 +119,55 @@ user_query = st.text_input("Enter your natural language query:", placeholder="e.
 if st.button("Submit Query", type="primary"):
     if user_query:
         try:
-            # Create connector with user-provided credentials
-            connector = DatabaseConnector(
-                db_type,
-                host=db_host,
-                port=db_port,
-                user=db_user,
-                password=db_password,
-                database=db_name,
-                url=db_url
-            )
+            # Use stored connector or create new one
+            if "connector" not in st.session_state:
+                connector = DatabaseConnector(
+                    db_type,
+                    host=db_host,
+                    port=db_port,
+                    user=db_user,
+                    password=db_password,
+                    database=db_name,
+                    url=db_url
+                )
+            else:
+                connector = st.session_state.connector
+            
             llm = LLMIntegration()
+            
+            st.divider()
+            
+            # Get the LLM analysis result
             result = llm.chat_with_data(user_query, connector)
-
-            st.write("### Results:")
-            if isinstance(result, list) and result and all(isinstance(row, tuple) for row in result):
-                import pandas as pd
-                df = pd.DataFrame(result)
-                st.dataframe(df, use_container_width=True)
+            
+            st.subheader("🔍 Analysis Result")
+            import pandas as pd
+            
+            # Handle different result formats
+            if isinstance(result, list) and result:
+                # Check if it's a list of tuples
+                if all(isinstance(row, tuple) for row in result):
+                    # Convert tuples to DataFrame
+                    df = pd.DataFrame(result)
+                    st.dataframe(df, use_container_width=True)
+                elif all(isinstance(row, dict) for row in result):
+                    # Already dict format
+                    df = pd.DataFrame(result)
+                    st.dataframe(df, use_container_width=True)
+                else:
+                    st.write(result)
+            elif isinstance(result, str):
+                # Try to parse if it's a string representation of data
+                try:
+                    import ast
+                    parsed = ast.literal_eval(result)
+                    if isinstance(parsed, list) and parsed and all(isinstance(row, tuple) for row in parsed):
+                        df = pd.DataFrame(parsed)
+                        st.dataframe(df, use_container_width=True)
+                    else:
+                        st.write(result)
+                except:
+                    st.write(result)
             else:
                 st.write(result)
         except Exception as e:
