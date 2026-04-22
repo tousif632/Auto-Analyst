@@ -10,3 +10,6 @@ python-dotenv
 pymysql
 psycopg2-binary
 redis
+plotly
+pandas
+openpyxl
