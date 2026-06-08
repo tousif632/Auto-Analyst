@@ -3,9 +3,11 @@ langchain-openai
 langchain-groq
 langchain-google-genai
 langchain-experimental
+langchain-community
 sqlalchemy
 pymongo
 streamlit
+streamlit-option-menu
 python-dotenv
 pymysql
 psycopg2-binary
@@ -13,3 +15,11 @@ redis
 plotly
 pandas
 openpyxl
+scikit-learn
+xgboost
+imbalanced-learn
+nbformat
+seaborn
+numpy
+joblib
+matplotlib

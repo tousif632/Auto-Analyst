@@ -36,3 +36,8 @@ class Config:
     GROQ_MODEL = os.getenv('GROQ_MODEL', 'llama3-70b-8192')
     GOOGLE_API_KEY = os.getenv('GOOGLE_API_KEY', '')
     GOOGLE_MODEL = os.getenv('GOOGLE_MODEL', 'gemini-2.5-flash-lite')
+
+    # App Settings
+    MAX_UPLOAD_SIZE_MB = int(os.getenv('MAX_UPLOAD_SIZE_MB', 200))
+    MAX_ROWS_DISPLAY = int(os.getenv('MAX_ROWS_DISPLAY', 1000))
+    DEFAULT_TEST_SIZE = float(os.getenv('DEFAULT_TEST_SIZE', 0.2))
