@@ -1,0 +1,88 @@
+# Air-Gapped On-Prem / One-Time License Docker Bundle
+# Run: docker compose -f deploy/docker-compose.onprem.yml up -d --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-auto_analyst}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-auto_analyst_control}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../db/migrations/001_init_control_plane.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    networks: [internal]
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    restart: always
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-auto_analyst}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-auto_analyst_control}
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_BASE_URL: http://ollama:11434
+    depends_on: [postgres, redis]
+    volumes:
+      - olapdata:/app/data/olap
+    networks: [internal, edge]
+
+  sync_worker:
+    build:
+      context: ..
+      dockerfile: apps/workers/Dockerfile
+    restart: always
+    env_file: ../.env
+    depends_on: [postgres, redis]
+    volumes:
+      - olapdata:/app/data/olap
+    networks: [internal]
+
+  web:
+    build:
+      context: ../apps/web
+      dockerfile: Dockerfile
+    restart: always
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+    depends_on: [api]
+    networks: [edge]
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: always
+    volumes:
+      - ollamadata:/root/.ollama
+    networks: [internal]
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on: [web, api]
+    networks: [edge]
+
+networks:
+  internal:
+    internal: true   # Zero direct internet egress for DB, Redis & Ollama!
+  edge:
+
+volumes:
+  pgdata:
+  redisdata:
+  olapdata:
+  ollamadata:

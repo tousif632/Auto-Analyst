@@ -6,4 +6,10 @@ __pycache__/
 *.pyd
 .env
 *.sqlite
+*.duckdb
+*.parquet
+vector_store/
+node_modules/
+.next/
+platform/data/
 .DS_Store

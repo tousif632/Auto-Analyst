@@ -6,6 +6,7 @@ from langchain_community.utilities import SQLDatabase
 from config import Config
 from sqlalchemy import text
 import pandas as pd
+from typing import Optional
 
 
 class LLMIntegration:
@@ -204,3 +205,117 @@ Return ONLY the Python code, no explanations. Include all imports."""
             return code.strip()
         except Exception as e:
             return None
+
+    # ─── RAG-POWERED METHODS ──────────────────────────────────────────────
+
+    def query_nosql_with_rag(self, natural_language_query: str, db_connector, rag) -> str:
+        """Use RAG to answer questions about NoSQL databases (MongoDB or Redis)."""
+        try:
+            db_type = db_connector.db_type
+
+            if db_type == 'mongodb':
+                mongo_client = db_connector.connection
+                # List all databases / use default db; iterate collections
+                db = mongo_client.get_default_database() if hasattr(mongo_client, 'get_default_database') else mongo_client[list(mongo_client.list_database_names())[0]]
+                collection_names = db.list_collection_names()
+
+                for collection_name in collection_names:
+                    collection = db[collection_name]
+                    docs = list(collection.find({}, {'_id': 0}).limit(20))
+                    if docs:
+                        rag.index_mongodb_docs(docs, collection_name)
+
+                relevant_docs = rag.search(natural_language_query, k=5)
+                context = "\n---\n".join([doc.page_content for doc in relevant_docs])
+
+                prompt = f"""You are a MongoDB expert. Based on these sample documents from the database:
+{context}
+
+Answer this question or write a MongoDB query (as Python pymongo code) to answer: {natural_language_query}
+
+Provide: 1) The pymongo query code 2) A plain English explanation of what the query does 3) Expected result format"""
+
+                response = self.llm.invoke(prompt)
+                return response.content
+
+            elif db_type == 'redis':
+                rag.index_redis_keys(db_connector.connection, sample_size=100)
+                relevant_docs = rag.search(natural_language_query, k=5)
+                context = "\n---\n".join([doc.page_content for doc in relevant_docs])
+
+                prompt = f"""You are a Redis expert. Based on these keys/values from the Redis instance:
+{context}
+
+Answer this question or write Redis commands to answer: {natural_language_query}
+
+Provide: 1) The Redis commands 2) Plain English explanation 3) Expected output"""
+
+                response = self.llm.invoke(prompt)
+                return response.content
+
+            else:
+                return f"RAG-powered NoSQL querying not supported for db_type: {db_type}"
+
+        except Exception as e:
+            return f"Error in query_nosql_with_rag: {str(e)}"
+
+    def chat_with_dataset_rag(self, user_query: str, df: pd.DataFrame, rag, chat_history: list = None) -> str:
+        """Use RAG over an uploaded DataFrame to answer user questions with conversation history."""
+        try:
+            rag.index_dataframe(df, source_name="uploaded_dataset", chunk_size=30)
+            relevant_docs = rag.search(user_query, k=6)
+            context = "\n---\n".join([doc.page_content for doc in relevant_docs])
+
+            chat_history_str = ""
+            if chat_history:
+                chat_history_str = "\n".join(
+                    f"{entry.get('role', 'user').capitalize()}: {entry.get('content', '')}"
+                    for entry in chat_history
+                )
+
+            prompt = f"""You are a data analyst. Use these relevant data rows to answer the user's question.
+
+Dataset columns: {list(df.columns)}
+Total rows: {len(df)}
+
+Relevant data rows retrieved:
+{context}
+
+{f'Conversation so far:\n{chat_history_str}' if chat_history else ''}
+
+User question: {user_query}
+
+Provide a clear, data-driven answer. If you need to calculate something, show the calculation."""
+
+            response = self.llm.invoke(prompt)
+            return response.content
+
+        except Exception as e:
+            return f"Error in chat_with_dataset_rag: {str(e)}"
+
+    def suggest_models_with_rag(self, dataset_info: dict, task_type: str, rag) -> str:
+        """Use RAG over ML knowledge base to suggest the best models for the dataset."""
+        try:
+            query = f"best {task_type} model for {dataset_info.get('n_features')} features"
+            ml_docs = rag.search_ml_knowledge(query, k=3)
+            knowledge_context = "\n---\n".join([doc.page_content for doc in ml_docs])
+
+            prompt = f"""You are a machine learning expert. Use this ML knowledge base context to suggest the best 3 models.
+
+ML Knowledge Base:
+{knowledge_context}
+
+Dataset Info:
+- Shape: {dataset_info.get('shape')}
+- Features: {dataset_info.get('n_features')} ({dataset_info.get('n_numeric')} numeric, {dataset_info.get('n_categorical')} categorical)
+- Target: {dataset_info.get('target')} ({dataset_info.get('target_unique')} unique values)
+- Missing values: {dataset_info.get('missing_pct')}%
+- Task type: {task_type}
+
+For each suggested model provide: name, why it fits this data, pros/cons, expected performance."""
+
+            response = self.llm.invoke(prompt)
+            return response.content
+
+        except Exception as e:
+            return f"Error in suggest_models_with_rag: {str(e)}"

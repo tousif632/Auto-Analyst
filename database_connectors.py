@@ -1,4 +1,5 @@
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine.url import URL as SAUrl
 from pymongo import MongoClient
 import redis
 from config import Config
@@ -15,6 +16,11 @@ class DatabaseConnector:
         self.password = password or getattr(Config, f"{db_type.upper()}_PASSWORD", "password")
         self.database = database or getattr(Config, f"{db_type.upper()}_DATABASE", "test")
         self.url = url or getattr(Config, f"{db_type.upper()}_URL", "")
+
+        # For Supabase: never fall back to Config.SUPABASE_URL when individual
+        # host/user/password fields were provided — stale env URL would override
+        if db_type == 'supabase' and (host or user or password):
+            self.url = url  # Only use an explicitly-passed URL, never Config fallback
 
         self.connect(**kwargs)
 
@@ -34,9 +40,19 @@ class DatabaseConnector:
         elif self.db_type == 'supabase':
             if self.url:
                 uri = self.url
+                self.connection = create_engine(uri)
             else:
-                uri = f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}?sslmode=require"
-            self.connection = create_engine(uri)
+                # Use URL.create() so special chars in password (@ # etc.) are handled safely
+                sa_url = SAUrl.create(
+                    drivername="postgresql+psycopg2",
+                    username=self.user,
+                    password=self.password,
+                    host=self.host,
+                    port=int(self.port),
+                    database=self.database,
+                    query={"sslmode": "require"},
+                )
+                self.connection = create_engine(sa_url)
         elif self.db_type == 'mongodb':
             uri = self.url or f"mongodb://{self.host}:{self.port}"
             self.connection = MongoClient(uri)
@@ -53,10 +69,11 @@ class DatabaseConnector:
         return self.connection
 
     def test_connection(self):
+        self.last_error = None
         try:
             if self.db_type in ['mysql', 'postgresql', 'supabase']:
                 with self.connection.connect() as conn:
-                    result = conn.execute(text("SELECT 1"))
+                    conn.execute(text("SELECT 1"))
                     return True
             elif self.db_type == 'mongodb':
                 self.connection.admin.command('ping')
@@ -65,5 +82,6 @@ class DatabaseConnector:
                 self.connection.ping()
                 return True
         except Exception as e:
+            self.last_error = str(e)
             print(f"Connection test failed: {e}")
             return False

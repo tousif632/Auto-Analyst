@@ -1,0 +1,14 @@
+.env
+.env.local
+__pycache__/
+*.py[cod]
+*.sqlite
+*.duckdb
+*.parquet
+node_modules/
+.next/
+dist/
+data/
+secrets/
+*.pem
+.DS_Store

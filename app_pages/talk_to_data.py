@@ -5,6 +5,7 @@ import plotly.graph_objects as go
 from database_connectors import DatabaseConnector
 from llm_integration import LLMIntegration
 from config import Config
+from rag_integration import RAGIntegration
 
 def render():
     try:
@@ -25,7 +26,26 @@ def render():
         db_host, db_port, db_user, db_password, db_name, db_url = "", "", "", "", "", ""
         if db_type in ['mysql', 'postgresql', 'supabase']:
             if db_type == 'supabase':
-                db_url = st.sidebar.text_input("Database URL", placeholder="postgresql://user:password@host:port/database")
+                st.sidebar.info("💡 Use the **Pooler** host from your Supabase dashboard (Project Settings → Database → Connection Pooling). Avoids DNS/firewall issues with the direct host.")
+                db_host = st.sidebar.text_input(
+                    "Supabase Pooler Host",
+                    placeholder="aws-0-ap-south-1.pooler.supabase.com",
+                    value=Config.SUPABASE_HOST if hasattr(Config, 'SUPABASE_HOST') else ""
+                )
+                db_port = st.sidebar.number_input("Port", value=int(Config.SUPABASE_PORT) if hasattr(Config, 'SUPABASE_PORT') else 5432)
+                db_user = st.sidebar.text_input(
+                    "Username",
+                    placeholder="postgres.yourprojectref",
+                    help="For pooler: use postgres.YOUR_PROJECT_REF (found in Supabase dashboard)",
+                    value=Config.SUPABASE_USER if hasattr(Config, 'SUPABASE_USER') else ""
+                )
+                db_password = st.sidebar.text_input("Password", type="password",
+                    help="Your Supabase database password. Special characters like @ are handled safely.",
+                    value=Config.SUPABASE_PASSWORD if hasattr(Config, 'SUPABASE_PASSWORD') else ""
+                )
+                db_name = st.sidebar.text_input("Database Name",
+                    value=Config.SUPABASE_DATABASE if hasattr(Config, 'SUPABASE_DATABASE') else "postgres"
+                )
             else:
                 db_host = st.sidebar.text_input(f"{db_type.upper()} Host", value="localhost")
                 db_port = st.sidebar.number_input(f"{db_type.upper()} Port", value=3306 if db_type == 'mysql' else 5432)
@@ -50,7 +70,8 @@ def render():
                     st.session_state['connector'] = connector
                     st.session_state['show_tables'] = True
                 else:
-                    st.sidebar.error("❌ Connection failed! Check your credentials.")
+                    err_detail = getattr(connector, 'last_error', 'Unknown error')
+                    st.sidebar.error(f"❌ Connection failed!\n\n{err_detail}")
             except Exception as e:
                 st.sidebar.error(f"❌ Connection error: {str(e)}")
 
@@ -80,10 +101,18 @@ def render():
                     if user_query:
                         with st.spinner("Processing..."):
                             try:
-                                result = llm.chat_with_data(user_query, st.session_state['connector'])
+                                connector = st.session_state['connector']
+                                if connector.db_type in ['mongodb', 'redis']:
+                                    rag = RAGIntegration(f"{connector.db_type}_rag")
+                                    result = llm.query_nosql_with_rag(user_query, connector, rag)
+                                else:
+                                    result = llm.chat_with_data(user_query, connector)
                                 
                                 st.subheader("Results")
-                                if isinstance(result, list) and result and isinstance(result[0], tuple):
+                                if connector.db_type in ['mongodb', 'redis']:
+                                    with st.expander("🧠 RAG-Powered Answer", expanded=True):
+                                        st.write(result)
+                                elif isinstance(result, list) and result and isinstance(result[0], tuple):
                                     df = pd.DataFrame(result)
                                     st.dataframe(df, use_container_width=True)
                                     csv = df.to_csv(index=False)

@@ -60,7 +60,14 @@ def render():
 
         if st.button("🧠 Get AI Model Suggestions"):
             with st.spinner("Generating suggestions..."):
-                suggestions = llm.suggest_models(dataset_info, task_type)
+                try:
+                    from rag_integration import RAGIntegration
+                    rag = RAGIntegration("ml_knowledge")
+                    rag.index_ml_knowledge()
+                    suggestions = llm.suggest_models_with_rag(dataset_info, task_type, rag)
+                except Exception as rag_err:
+                    st.warning(f"RAG suggestion encountered an issue ({rag_err}), falling back to direct LLM...")
+                    suggestions = llm.suggest_models(dataset_info, task_type)
                 st.session_state['model_suggestions'] = suggestions
                 
         if 'model_suggestions' in st.session_state:

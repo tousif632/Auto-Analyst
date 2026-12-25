@@ -1,3 +1,5 @@
+import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import streamlit as st
 from streamlit_option_menu import option_menu
 
@@ -5,7 +7,7 @@ from streamlit_option_menu import option_menu
 st.set_page_config(page_title="Auto Analyst", page_icon="🤖", layout="wide", initial_sidebar_state="expanded")
 
 # Import page modules
-from app_pages import talk_to_data, data_cleaning, data_preprocessing, auto_learning
+from app_pages import talk_to_data, data_cleaning, data_preprocessing, auto_learning, rag_explorer
 
 # Initialize session state variables if they don't exist
 if 'raw_data' not in st.session_state:
@@ -14,8 +16,8 @@ if 'raw_data' not in st.session_state:
 # Top horizontal navbar
 selected = option_menu(
     menu_title=None,
-    options=["Talk to Data", "Data Cleaning", "Data Preprocessing", "Auto Learning"],
-    icons=["chat-dots", "magic", "gear", "robot"],
+    options=["Talk to Data", "Data Cleaning", "Data Preprocessing", "Auto Learning", "RAG Explorer"],
+    icons=["chat-dots", "magic", "gear", "robot", "diagram-3"],
     menu_icon="cast",
     default_index=0,
     orientation="horizontal",
@@ -41,3 +43,5 @@ elif selected == "Data Preprocessing":
     data_preprocessing.render()
 elif selected == "Auto Learning":
     auto_learning.render()
+elif selected == "RAG Explorer":
+    rag_explorer.render()
