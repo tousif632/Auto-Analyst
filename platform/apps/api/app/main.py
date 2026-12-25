@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.core.rate_limiter import SlidingWindowRateLimiter
 from app.core.state import get_state
 from app.routers import auth, automl, billing, connectors, data_studio, datasources, query, workspaces
 
@@ -40,21 +41,15 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Razorpay-Signature", "Stripe-Signature"],
 )
 
-# Simple in-process rate limiter (use Redis sliding window in multi-pod prod)
-_req_buckets: Dict[str, Deque[float]] = defaultdict(deque)
-_RATE_LIMIT_PER_MIN = 120
+# Redis-backed sliding window rate limiter with local fallback
+_rate_limiter = SlidingWindowRateLimiter(redis_url=settings.redis_url, limit_per_minute=120)
 
 
 @app.middleware("http")
 async def security_headers_and_rate_limit(request: Request, call_next) -> Response:
     client_ip = request.client.host if request.client else "unknown"
-    now = time.time()
-    bucket = _req_buckets[client_ip]
-    while bucket and now - bucket[0] > 60.0:
-        bucket.popleft()
-    if len(bucket) >= _RATE_LIMIT_PER_MIN:
+    if not _rate_limiter.allow(client_ip):
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Retry shortly."})
-    bucket.append(now)
 
     t0 = time.perf_counter()
     get_state().metrics_requests_total += 1

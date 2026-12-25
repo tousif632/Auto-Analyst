@@ -173,3 +173,22 @@ def normalize_sales_csv(
         )
 
     return detected, orders
+
+
+def normalize_sales_bytes(
+    raw_bytes: bytes,
+    filename: str,
+    tenant_salt: str,
+    channel_override: Optional[str] = None,
+    currency: str = "INR",
+) -> Tuple[str, List[UnifiedOrder]]:
+    """Accept CSV or Excel (.xlsx/.xls) sales exports seamlessly."""
+    lower = (filename or "").lower()
+    if lower.endswith((".xlsx", ".xls")):
+        import pandas as pd
+
+        df = pd.read_excel(io.BytesIO(raw_bytes))
+        csv_text = df.to_csv(index=False)
+    else:
+        csv_text = raw_bytes.decode("utf-8-sig")
+    return normalize_sales_csv(csv_text, tenant_salt=tenant_salt, channel_override=channel_override, currency=currency)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 
 from packages.security import (
     generate_refresh_token,
@@ -12,11 +12,24 @@ from packages.security import (
     hash_refresh_token,
     verify_password,
 )
+from packages.security.totp import build_otpauth_uri, generate_totp_secret, verify_totp_code
 from app.core.security_deps import AuthContext, get_current_auth
 from app.core.state import AppState, get_state
-from app.schemas.api_schemas import LoginRequest, ProfileUpdateRequest, SignupRequest, TokenResponse
+from app.schemas.api_schemas import (
+    LoginRequest,
+    ProfileUpdateRequest,
+    SignupRequest,
+    TOTPVerifyRequest,
+    TokenResponse,
+)
 
 router = APIRouter(prefix="/auth", tags=["Auth & Profile"])
+
+
+def _check_csrf_origin(origin: str, state: AppState) -> None:
+    """Reject cross-site cookie refresh/logout requests from untrusted origins."""
+    if origin and state.settings.cors_origins and origin not in state.settings.cors_origins:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Untrusted request origin.")
 
 
 def _issue_session_tokens(
@@ -171,9 +184,11 @@ def login(payload: LoginRequest, response: Response, state: AppState = Depends(g
 @router.post("/refresh", response_model=TokenResponse)
 def refresh_session(
     response: Response,
+    origin: str = Header(default=""),
     aa_refresh_token: str = Cookie(default=""),
     state: AppState = Depends(get_state),
 ) -> TokenResponse:
+    _check_csrf_origin(origin, state)
     if not aa_refresh_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh cookie.")
     r_hash = hash_refresh_token(aa_refresh_token)
@@ -209,9 +224,11 @@ def refresh_session(
 @router.post("/logout")
 def logout(
     response: Response,
+    origin: str = Header(default=""),
     aa_refresh_token: str = Cookie(default=""),
     state: AppState = Depends(get_state),
 ) -> dict:
+    _check_csrf_origin(origin, state)
     if aa_refresh_token:
         sess = state.sessions_by_hash.get(hash_refresh_token(aa_refresh_token))
         if sess:
@@ -267,3 +284,35 @@ def list_sessions(ctx: AuthContext = Depends(get_current_auth), state: AppState 
         if s["user_id"] == ctx.user_id and s["revoked_at"] is None
     ]
     return {"sessions": active}
+
+
+@router.post("/mfa/enroll")
+def mfa_enroll(ctx: AuthContext = Depends(get_current_auth), state: AppState = Depends(get_state)) -> dict:
+    """Generate RFC 6238 TOTP secret, store envelope-encrypted, return otpauth URI for QR app."""
+    user = state.users_by_id[ctx.user_id]
+    secret = generate_totp_secret()
+    user["mfa_secret_enc"] = state.cipher.encrypt(secret, aad=ctx.user_id)
+    user["mfa_enabled"] = False
+    return {
+        "secret": secret,
+        "otpauth_uri": build_otpauth_uri(secret, user["email"]),
+        "note": "Scan with Google Authenticator / Authy, then verify with POST /v1/auth/mfa/verify.",
+    }
+
+
+@router.post("/mfa/verify")
+def mfa_verify(
+    payload: TOTPVerifyRequest,
+    ctx: AuthContext = Depends(get_current_auth),
+    state: AppState = Depends(get_state),
+) -> dict:
+    user = state.users_by_id[ctx.user_id]
+    enc = user.get("mfa_secret_enc")
+    if not enc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run /mfa/enroll first.")
+    secret = state.cipher.decrypt(enc, aad=ctx.user_id)
+    if not verify_totp_code(secret, payload.code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid 6-digit TOTP code.")
+    user["mfa_enabled"] = True
+    state.append_audit(org_id=ctx.org_id, user_id=ctx.user_id, action="mfa_enabled")
+    return {"ok": True, "mfa_enabled": True}

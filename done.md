@@ -1,7 +1,7 @@
 # Auto Analyst Platform — Complete Build Log (`done.md`)
 
 **Last Updated:** 2026-12-25  
-**Status:** Phases 0–4 built & backend verified (**18/18 automated tests passed**)
+**Status:** Phases 0–4 + Upgrades (Batches A, B, C) built & verified (**19/19 automated tests + Next.js build passed**)
 
 > This document logs everything built, what was verified, what unwanted/legacy items exist for optional cleanup, and the exact checklist of credentials/accounts **you need to provide** before going live to paying businesses.
 
@@ -121,9 +121,31 @@ d:\Auto Analyst\
 ## 3. Automated Verification Results
 
 Command: `cd "d:\Auto Analyst\platform"; python -m unittest discover -s tests -v`  
-Result: **`Ran 18 tests in 22.468s — OK`**
+Result: **`Ran 19 tests in 6.250s — OK`**
 
-All 18 tests passed:
+### Upgrades Completed (Batches A, B, C)
+- **Batch A (Core Reality Check):**
+  - Fixed `apps/api/Dockerfile` worker default (`--workers ${API_WORKERS:-1}`) so in-memory dev mode never splits state across processes.
+  - Added `pyarrow>=17.0.0` to `apps/api/requirements.txt`.
+  - Added Redis-backed `SlidingWindowRateLimiter` (`app/core/rate_limiter.py`) with safe local fallback.
+  - Added PostgreSQL + RLS async repository layer (`app/repositories/pg_repo.py`) with row-locked `FOR UPDATE` credit reservations.
+  - Added real **Excel (`.xlsx`/`.xls`)** upload support (`normalize_sales_bytes`).
+  - Added explicit INR/USD **`CREDIT_PACKS`** (`₹500 / ₹2,000 / ₹10,000` & `$10 / $50 / $200`), sequential invoice numbering (`AA-2026-0001`), and **CGST/SGST vs IGST** tax breakdown in `invoice_service.py`.
+  - Added CSRF/Origin validation on cookie-based `/v1/auth/refresh` and `/v1/auth/logout`.
+  - Wired **"Clean & Download CSV"** button in `/data-studio`.
+  - Added `pgvector/pgvector:pg16` service container + migration SQL verification to `.github/workflows/ci.yml`.
+- **Batch B (AI Power):**
+  - Upgraded `rag_service.py` to **Hybrid Dense Cosine Vector + BM25 Keyword Overlap (Reciprocal Rank Fusion — RRF)** with strict tenant & role pre-filtering.
+  - Added two-stage **Semantic DSL intent inference** (`_infer_semantic_dsl`) so natural-language questions compile into deterministic parameterized SQL without exposing raw DB access.
+  - Added **live Read-Only SQL Proxy execution path** (`connection_id` in `query_broker.py`) decrypting creds in memory, enforcing `SQLFirewall`, and disposing connections immediately.
+- **Batch C (Sales Polish & Security):**
+  - Added pure-stdlib RFC 6238 **TOTP 2FA** (`packages/security/totp.py`) + `/v1/auth/mfa/enroll` & `/v1/auth/mfa/verify` endpoints + UI in `/settings`.
+  - Added one-click **"Load Demo Store"** (`POST /v1/datasources/load-demo` + button on `/`).
+  - Added **DPDP/GDPR Right-to-Erasure** endpoint (`DELETE /v1/workspace/data` + UI button in `/settings`).
+  - Added pure-SVG **Revenue vs Profit Channel Chart**, **Daily Trend Bar Chart**, **Top SKUs table**, and severity-badged insights on `/`.
+  - Added **Team Invite** form, **Credit Pack top-up buttons**, **2FA enrollment UI**, and **Erase Data** button in `/settings`.
+
+All 19 tests passed:
 - PII redaction (Email, Phone, PAN, Aadhaar, GSTIN, UPI, SSN, Card, IPv4) & column sensitivity tagging
 - AES-256-GCM envelope encryption & cross-tenant AAD tamper rejection
 - Strong password hashing & verification

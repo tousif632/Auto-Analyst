@@ -2,6 +2,7 @@
 from .pricing import (
     MICRO_USD_PER_USD,
     PLAN_CATALOG,
+    CREDIT_PACKS,
     MODEL_RATES_MICRO_USD_PER_1K,
     estimate_max_cost_micro_usd,
     calculate_billed_cost_micro_usd,
@@ -19,6 +20,7 @@ from .payment_adapter import (
 __all__ = [
     "MICRO_USD_PER_USD",
     "PLAN_CATALOG",
+    "CREDIT_PACKS",
     "MODEL_RATES_MICRO_USD_PER_1K",
     "estimate_max_cost_micro_usd",
     "calculate_billed_cost_micro_usd",

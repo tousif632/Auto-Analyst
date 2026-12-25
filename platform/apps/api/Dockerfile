@@ -19,4 +19,4 @@ RUN useradd -m -u 1001 appuser && mkdir -p /app/data/olap && chown -R appuser:ap
 USER appuser
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${API_WORKERS:-1}"]

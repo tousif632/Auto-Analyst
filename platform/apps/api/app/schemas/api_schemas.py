@@ -74,6 +74,7 @@ class AskAIRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=2000)
     sql_draft: Optional[str] = None  # Optional for tech teams testing SQL firewall directly
     semantic_query: Optional[Dict[str, Any]] = None  # Structured SemanticQueryDSL intent
+    connection_id: Optional[str] = None  # Live read-only SQL proxy target (tech teams)
     privacy_mode_override: Optional[Literal["blind", "aggregate_only", "local_airgapped"]] = None
 
 
@@ -94,8 +95,18 @@ class CreateCheckoutRequest(BaseModel):
     gateway: Literal["razorpay", "stripe"] = "razorpay"
     purpose: Literal["license", "token_topup"]
     plan_tier: Optional[Literal["starter", "pro", "enterprise"]] = None
+    credit_pack_id: Optional[str] = None
     topup_usd_cents: Optional[int] = Field(default=None, ge=500, le=100000)
     currency: str = "INR"
+
+
+class TOTPVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=8)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(..., min_length=16)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 # --- Isolated AutoML Button ---

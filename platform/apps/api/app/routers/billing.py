@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 from fastapi.responses import Response
 
-from packages.billing_core import MICRO_USD_PER_USD, PLAN_CATALOG, WebhookVerificationError
+from packages.billing_core import CREDIT_PACKS, MICRO_USD_PER_USD, PLAN_CATALOG, WebhookVerificationError
 from app.core.security_deps import AuthContext, get_current_auth, require_roles
 from app.core.state import AppState, get_state
 from app.schemas.api_schemas import CreateCheckoutRequest
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/billing", tags=["Billing, License & Credits"])
 
 @router.get("/plans")
 def list_plans() -> dict:
-    return {"plans": PLAN_CATALOG}
+    return {"plans": PLAN_CATALOG, "credit_packs": CREDIT_PACKS}
 
 
 @router.get("/overview")
@@ -38,16 +38,26 @@ def create_checkout(
     state: AppState = Depends(get_state),
 ) -> dict:
     currency = payload.currency.upper()
+    topup_micro_usd = 0
     if payload.purpose == "license":
         if not payload.plan_tier or payload.plan_tier not in PLAN_CATALOG:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Valid plan_tier required for license purchase.")
         plan = PLAN_CATALOG[payload.plan_tier]
         amount_minor = plan["price_inr_paise"] if currency == "INR" else plan["price_usd_cents"]
     else:
-        if not payload.topup_usd_cents:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="topup_usd_cents required for token top-up.")
-        # For INR convert using rough display rate only for stub; production pulls FX/INR pack price
-        amount_minor = payload.topup_usd_cents * 85 if currency == "INR" else payload.topup_usd_cents
+        if payload.credit_pack_id:
+            pack = CREDIT_PACKS.get(payload.credit_pack_id)
+            if not pack:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown credit_pack_id.")
+            currency = pack["currency"]
+            amount_minor = pack["amount_minor"]
+            topup_micro_usd = int(pack["credit_micro_usd"])
+        elif payload.topup_usd_cents:
+            currency = "USD"
+            amount_minor = int(payload.topup_usd_cents)
+            topup_micro_usd = int(payload.topup_usd_cents) * (MICRO_USD_PER_USD // 100)
+        else:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide credit_pack_id or topup_usd_cents.")
 
     provider = state.razorpay if payload.gateway == "razorpay" else state.stripe
     receipt = f"aa_{ctx.org_id[:8]}_{payload.purpose}"
@@ -58,14 +68,18 @@ def create_checkout(
         purpose=payload.purpose,
         metadata={"org_id": ctx.org_id, "plan_tier": payload.plan_tier or "", "topup_usd_cents": str(payload.topup_usd_cents or 0)},
     )
+    state.invoice_seq = getattr(state, "invoice_seq", 0) + 1
+    invoice_number = f"AA-2026-{state.invoice_seq:04d}"
     state.payments[order.gateway_order_id] = {
         "org_id": ctx.org_id,
         "gateway": order.gateway,
         "purpose": payload.purpose,
         "plan_tier": payload.plan_tier,
-        "topup_usd_cents": payload.topup_usd_cents,
+        "credit_pack_id": payload.credit_pack_id,
+        "topup_micro_usd": topup_micro_usd,
         "amount_minor": amount_minor,
         "currency": currency,
+        "invoice_number": invoice_number,
         "status": "created",
     }
     state.append_audit(org_id=ctx.org_id, user_id=ctx.user_id, action="checkout_created")
@@ -104,9 +118,8 @@ def _fulfill_paid_order(state: AppState, gateway_event_id: str, order_id: str) -
                 "features": plan["features"],
                 "signed_license_jwt": lic_jwt,
             }
-        elif payment["purpose"] == "token_topup" and payment.get("topup_usd_cents"):
-            micro_usd = int(payment["topup_usd_cents"]) * (MICRO_USD_PER_USD // 100)
-            state.wallet.topup(org_id, micro_usd, f"webhook:{gateway_event_id}")
+        elif payment["purpose"] == "token_topup" and payment.get("topup_micro_usd"):
+            state.wallet.topup(org_id, int(payment["topup_micro_usd"]), f"webhook:{gateway_event_id}")
 
     state.append_audit(org_id=org_id, user_id=None, action="payment_fulfilled")
     return {"ok": True, "duplicate": False}
@@ -161,7 +174,7 @@ def download_invoice_pdf(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found.")
     org = state.orgs[ctx.org_id]
     pdf_bytes = generate_invoice_pdf(
-        invoice_number=f"INV-{order_id[-8:].upper()}",
+        invoice_number=str(payment.get("invoice_number") or f"INV-{order_id[-8:].upper()}"),
         org_name=org["name"],
         currency=payment["currency"],
         amount_minor=int(payment["amount_minor"]),

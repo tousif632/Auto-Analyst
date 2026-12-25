@@ -6,7 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
-from packages.connector_sdk import CommerceInsightEngine, ReadOnlySQLConnector, normalize_sales_csv
+from packages.connector_sdk import CommerceInsightEngine, ReadOnlySQLConnector, UnifiedOrder, normalize_sales_bytes
 from app.core.security_deps import AuthContext, get_current_auth, require_roles
 from app.core.state import AppState, get_state
 from app.schemas.api_schemas import SQLConnectionRequest
@@ -103,19 +103,18 @@ async def upload_sales_csv(
 ) -> dict:
     raw_bytes = await file.read()
     if len(raw_bytes) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="CSV exceeds 25MB limit.")
-    try:
-        csv_text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV must be UTF-8 encoded.") from exc
-
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File exceeds 25MB limit.")
     org = state.orgs[ctx.org_id]
-    detected, orders = normalize_sales_csv(
-        csv_text=csv_text,
-        tenant_salt=ctx.org_id,
-        channel_override=channel_override,
-        currency=org["currency"],
-    )
+    try:
+        detected, orders = normalize_sales_bytes(
+            raw_bytes=raw_bytes,
+            filename=file.filename or "sales.csv",
+            tenant_salt=ctx.org_id,
+            channel_override=channel_override,
+            currency=org["currency"],
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Could not parse CSV/Excel file: {exc}") from exc
     if not orders:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No valid sales rows found in CSV.")
 
@@ -166,3 +165,28 @@ def get_schema_metadata(ctx: AuthContext = Depends(get_current_auth), state: App
     """Return sanitized schema metadata ONLY (zero rows, forbidden secret columns hidden)."""
     raw_schema = state.semantic_schemas.get(ctx.org_id, {})
     return {"schema": state.privacy.sanitize_schema_metadata(raw_schema)}
+
+
+@router.post("/load-demo", status_code=status.HTTP_201_CREATED)
+def load_demo_store(
+    ctx: AuthContext = Depends(require_roles({"owner", "admin", "analyst"})),
+    state: AppState = Depends(get_state),
+) -> dict:
+    """One-click realistic sample store (Amazon + Shopify + Offline POS) so new users see instant value."""
+    cur = state.orgs[ctx.org_id]["currency"]
+    demo_orders = [
+        UnifiedOrder("demo_1", "amazon", "2026-12-19", cur, 3200, 150, 0, 520, 110, 0, 1450, "completed", "SKU-JKT", "Winter Jacket", "Apparel", 2, "c_demo_1"),
+        UnifiedOrder("demo_2", "amazon", "2026-12-20", cur, 1600, 0, 0, 280, 90, 1600, 725, "refunded", "SKU-JKT", "Winter Jacket", "Apparel", 1, "c_demo_2"),
+        UnifiedOrder("demo_3", "shopify", "2026-12-20", cur, 4800, 200, 0, 96, 120, 0, 2100, "completed", "SKU-SHOE", "Running Shoes", "Footwear", 2, "c_demo_3"),
+        UnifiedOrder("demo_4", "shopify", "2026-12-21", cur, 2400, 0, 0, 48, 80, 0, 1050, "completed", "SKU-SHOE", "Running Shoes", "Footwear", 1, "c_demo_4"),
+        UnifiedOrder("demo_5", "offline_pos", "2026-12-22", cur, 5500, 300, 0, 0, 0, 0, 2400, "completed", "SKU-BAG", "Leather Backpack", "Bags", 2, "c_demo_5"),
+        UnifiedOrder("demo_6", "offline_pos", "2026-12-23", cur, 2750, 0, 0, 0, 0, 0, 1200, "completed", "SKU-BAG", "Leather Backpack", "Bags", 1, "c_demo_6"),
+        UnifiedOrder("demo_7", "amazon", "2026-12-24", cur, 1900, 100, 0, 340, 90, 0, 920, "completed", "SKU-CAP", "Sports Cap Pack", "Accessories", 3, "c_demo_7"),
+        UnifiedOrder("demo_8", "shopify", "2026-12-24", cur, 3600, 0, 0, 72, 100, 0, 1500, "completed", "SKU-WATCH", "Smart Band", "Electronics", 1, "c_demo_8"),
+    ]
+    state.persist_orders(ctx.org_id, demo_orders)
+    engine = CommerceInsightEngine()
+    kpis = engine.compute_kpis(state.get_orders(ctx.org_id))
+    suggestions = engine.generate_suggestions(kpis)
+    state.append_audit(org_id=ctx.org_id, user_id=ctx.user_id, action="demo_store_loaded", tables_accessed=["unified_orders"])
+    return {"ok": True, "rows_loaded": len(demo_orders), "kpis": kpis, "suggestions": suggestions}

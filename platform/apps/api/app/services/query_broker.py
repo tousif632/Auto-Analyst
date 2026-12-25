@@ -20,7 +20,7 @@ from packages.billing_core import (
     calculate_billed_cost_micro_usd,
     estimate_max_cost_micro_usd,
 )
-from packages.connector_sdk import CommerceInsightEngine
+from packages.connector_sdk import CommerceInsightEngine, ReadOnlySQLConnector
 from packages.query_firewall import (
     PrivacyMode,
     SQLFirewall,
@@ -52,6 +52,7 @@ class ZeroTrustQueryBroker:
         question: str,
         sql_draft: Optional[str] = None,
         semantic_query: Optional[Dict[str, Any]] = None,
+        connection_id: Optional[str] = None,
         privacy_mode_override: Optional[str] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
@@ -67,14 +68,21 @@ class ZeroTrustQueryBroker:
 
         # Step 1: Validate SQL draft or Semantic DSL through Zero-Trust Firewall BEFORE touching data
         if sql_draft:
+            allowed_tbls = {"unified_orders", "unified_order_items", "unified_inventory", "unified_ad_spend", "unified_returns"}
+            req_tenant_col: Optional[str] = "org_id"
+            if connection_id:
+                live_schema = self.state.semantic_schemas.get(ctx.org_id, {})
+                if live_schema:
+                    allowed_tbls = set(live_schema.keys())
+                req_tenant_col = None  # Customer's own isolated read-only DB
             firewall = SQLFirewall(
-                allowed_tables={"unified_orders", "unified_order_items", "unified_inventory", "unified_ad_spend", "unified_returns"},
+                allowed_tables=allowed_tbls,
                 max_limit=100,
                 require_aggregate=(mode == PrivacyMode.AGGREGATE_ONLY),
                 allow_select_star=False,
             )
             try:
-                vres = firewall.validate(sql_draft, require_tenant_column="org_id", tenant_id=ctx.org_id)
+                vres = firewall.validate(sql_draft, require_tenant_column=req_tenant_col, tenant_id=ctx.org_id)
             except SQLFirewallError as exc:
                 self.state.metrics_firewall_blocks_total += 1
                 self.state.append_audit(
@@ -96,6 +104,11 @@ class ZeroTrustQueryBroker:
                 tables_accessed = ["unified_orders"]
             except (TypeError, SemanticCompileError) as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid semantic query: {exc}") from exc
+        else:
+            # Stage 1 -> 2 deterministic Semantic DSL compilation from natural language intent
+            inferred = self._infer_semantic_dsl(question)
+            validated_sql, _params = self.compiler.compile(inferred, tenant_id=ctx.org_id)
+            tables_accessed = ["unified_orders"]
 
         # Step 2: Atomic credit reservation for Built-in metered mode
         if is_metered:
@@ -115,13 +128,37 @@ class ZeroTrustQueryBroker:
                     detail="Insufficient AI credits. Top up your wallet or switch to BYO-LLM mode in Settings.",
                 ) from exc
 
-        # Step 3: Compute scoped analytics from tenant OLAP store (zero cross-tenant access)
+        # Step 3: Execute safely on live RO SQL proxy OR scoped tenant OLAP store
         orders = self.state.get_orders(ctx.org_id)
         kpis = self.insights.compute_kpis(orders)
         suggestions = self.insights.generate_suggestions(kpis)
-        if not tables_accessed:
-            tables_accessed = ["unified_orders"]
-        rows = kpis.get("by_channel", []) if kpis.get("by_channel") else [{"total_orders": 0, "gross_revenue": 0.0}]
+        if connection_id and validated_sql:
+            conn_rec = next(
+                (c for c in self.state.connections.get(ctx.org_id, []) if c["id"] == connection_id and c.get("credentials_enc")),
+                None,
+            )
+            if not conn_rec:
+                if reserved:
+                    self.state.wallet.refund(ctx.org_id, reservation_key)
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SQL connection not found.")
+            creds = self.state.cipher.decrypt_json(conn_rec["credentials_enc"], aad=ctx.org_id)
+            ro_conn = ReadOnlySQLConnector(
+                db_type=creds["db_type"],
+                host=creds["host"],
+                port=creds["port"],
+                user=creds["user"],
+                password=creds["password"],
+                database=creds["database"],
+                ssl_mode=creds.get("ssl_mode", "require"),
+            )
+            try:
+                rows = ro_conn.execute_safe_select(validated_sql)
+            finally:
+                ro_conn.dispose()
+        else:
+            if not tables_accessed:
+                tables_accessed = ["unified_orders"]
+            rows = kpis.get("by_channel", []) if kpis.get("by_channel") else [{"total_orders": 0, "gross_revenue": 0.0}]
 
         # Step 4: Enforce Privacy Mode (BLIND skips sending ANY data to external LLM!)
         payload = self.state.privacy.prepare_for_narration(mode=mode, rows=rows)
@@ -204,6 +241,31 @@ class ZeroTrustQueryBroker:
             "billed_micro_usd": billed_micro_usd,
             "duration_ms": duration_ms,
         }
+
+    def _infer_semantic_dsl(self, question: str) -> SemanticQueryDSL:
+        """Deterministic Stage-1 intent parser: maps natural language to SemanticQueryDSL (never raw SQL)."""
+        ql = question.lower()
+        metrics: List[str] = ["gross_revenue"]
+        if any(k in ql for k in ("profit", "margin", "net")):
+            metrics.append("net_profit")
+        if any(k in ql for k in ("order", "count", "how many")):
+            metrics.append("order_count")
+        if any(k in ql for k in ("refund", "return")):
+            metrics.append("total_refunds")
+        if "aov" in ql or "average" in ql:
+            metrics.append("avg_order_value")
+
+        dimensions: List[str] = []
+        if any(k in ql for k in ("channel", "platform", "amazon", "shopify", "store", "compare")):
+            dimensions.append("channel")
+        elif any(k in ql for k in ("day", "daily", "trend", "date")):
+            dimensions.append("order_date")
+        elif "status" in ql:
+            dimensions.append("status")
+        else:
+            dimensions.append("channel")
+
+        return SemanticQueryDSL(metrics=metrics, dimensions=dimensions, order_by=metrics[0], order_dir="desc", limit=30)
 
     def _build_deterministic_answer(
         self,

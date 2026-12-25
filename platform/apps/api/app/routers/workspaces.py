@@ -109,3 +109,19 @@ def get_audit_logs(
 ) -> dict:
     items = state.audit_logs.get(ctx.org_id, [])[-max(1, min(limit, 200)) :]
     return {"logs": [vars(r) for r in reversed(items)]}
+
+
+@router.delete("/data")
+def erase_workspace_data(
+    ctx: AuthContext = Depends(require_roles({"owner"})),
+    state: AppState = Depends(get_state),
+) -> dict:
+    """DPDP / GDPR Right-to-Erasure: permanently wipe tenant OLAP data, RAG chunks, schemas & connections."""
+    olap_deleted = state.olap_store.delete_tenant_data(ctx.org_id)
+    with state.lock:
+        state.orders_olap.pop(ctx.org_id, None)
+        rag_count = len(state.rag_chunks.pop(ctx.org_id, []))
+        conn_count = len(state.connections.pop(ctx.org_id, []))
+        state.semantic_schemas.pop(ctx.org_id, None)
+    state.append_audit(org_id=ctx.org_id, user_id=ctx.user_id, action="workspace_data_erased")
+    return {"ok": True, "olap_wiped": olap_deleted, "rag_chunks_removed": rag_count, "connections_removed": conn_count}

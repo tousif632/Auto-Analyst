@@ -19,6 +19,16 @@ MODEL_RATES_MICRO_USD_PER_1K: Dict[str, Tuple[int, int]] = {
     "ollama/local": (0, 0),
 }
 
+# Explicit prepaid AI credit packs (no hardcoded FX conversion hacks!)
+CREDIT_PACKS: Dict[str, dict] = {
+    "pack_inr_500": {"currency": "INR", "amount_minor": 50000, "credit_micro_usd": 5_800_000, "label": "₹500 AI Credits"},
+    "pack_inr_2000": {"currency": "INR", "amount_minor": 200000, "credit_micro_usd": 23_500_000, "label": "₹2,000 AI Credits"},
+    "pack_inr_10000": {"currency": "INR", "amount_minor": 1000000, "credit_micro_usd": 118_000_000, "label": "₹10,000 AI Credits"},
+    "pack_usd_10": {"currency": "USD", "amount_minor": 1000, "credit_micro_usd": 10_000_000, "label": "$10 AI Credits"},
+    "pack_usd_50": {"currency": "USD", "amount_minor": 5000, "credit_micro_usd": 50_000_000, "label": "$50 AI Credits"},
+    "pack_usd_200": {"currency": "USD", "amount_minor": 20000, "credit_micro_usd": 200_000_000, "label": "$200 AI Credits"},
+}
+
 # One-time software license catalog (INR minor = paise, USD minor = cents)
 PLAN_CATALOG: Dict[str, dict] = {
     "starter": {

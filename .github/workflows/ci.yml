@@ -8,6 +8,20 @@ on:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: auto_analyst
+          POSTGRES_PASSWORD: ci_password_only
+          POSTGRES_DB: auto_analyst_control
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U auto_analyst -d auto_analyst_control"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     defaults:
       run:
         working-directory: platform
@@ -17,6 +31,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --upgrade pip && pip install -r apps/api/requirements.txt httpx
+      - name: Verify Postgres RLS Migration SQL
+        env:
+          PGPASSWORD: ci_password_only
+        run: psql -h 127.0.0.1 -U auto_analyst -d auto_analyst_control -f db/migrations/001_init_control_plane.sql
       - run: python -m unittest discover -s tests -v
 
   frontend-build:

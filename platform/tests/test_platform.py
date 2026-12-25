@@ -485,5 +485,77 @@ class TestPhase2Modules(unittest.TestCase):
         self.assertNotIn("ABCDE1234F", res["chunks"][0]["content_redacted"])
 
 
+class TestBatchABCUpgrades(unittest.TestCase):
+    def test_totp_2fa_and_csrf_and_demo_and_credit_packs_and_erasure(self) -> None:
+        from fastapi.testclient import TestClient
+        from packages.security.totp import generate_totp_code
+        from app.core.state import reset_state_for_tests
+        from app.main import app
+
+        reset_state_for_tests()
+        client = TestClient(app)
+
+        s = client.post(
+            "/v1/auth/signup",
+            json={
+                "email": "upgrade@shop.in",
+                "password": "StrongPassword#2026",
+                "full_name": "Upgrade Owner",
+                "org_name": "Nova Commerce",
+                "country": "IN",
+                "currency": "INR",
+            },
+        )
+        self.assertEqual(s.status_code, 201)
+        headers = {"Authorization": f"Bearer {s.json()['access_token']}"}
+
+        # 1. TOTP 2FA enroll & verify
+        enr = client.post("/v1/auth/mfa/enroll", headers=headers)
+        self.assertEqual(enr.status_code, 200)
+        code = generate_totp_code(enr.json()["secret"])
+        ver = client.post("/v1/auth/mfa/verify", headers=headers, json={"code": code})
+        self.assertEqual(ver.status_code, 200)
+        self.assertTrue(ver.json()["mfa_enabled"])
+
+        # 2. CSRF / Origin check rejects evil origin on cookie refresh
+        bad_ref = client.post("/v1/auth/refresh", headers={"Origin": "https://evil.attacker"})
+        self.assertEqual(bad_ref.status_code, 403)
+
+        # 3. One-click Load Demo Store populates multi-channel KPIs
+        demo = client.post("/v1/datasources/load-demo", headers=headers)
+        self.assertEqual(demo.status_code, 201)
+        self.assertEqual(demo.json()["rows_loaded"], 8)
+        self.assertGreaterEqual(len(demo.json()["kpis"]["by_channel"]), 3)
+
+        # 4. Two-stage Semantic DSL auto-generation (no sql_draft needed!)
+        ask = client.post("/v1/ai/ask", headers=headers, json={"question": "Compare profit margin by channel"})
+        self.assertEqual(ask.status_code, 200)
+        self.assertIn("SUM(net_profit_est)", ask.json()["validated_sql"])
+        self.assertFalse(ask.json()["llm_saw_raw_rows"])
+
+        # 5. Hybrid Vector + BM25 RRF RAG search
+        client.post("/v1/ai/rag/ingest", headers=headers, json={"source_name": "guide.txt", "content": "Refund shipping policy takes five business days."})
+        rag = client.post("/v1/ai/rag/search", headers=headers, json={"query": "shipping refund timeline"})
+        self.assertEqual(rag.status_code, 200)
+        self.assertEqual(rag.json()["hits"][0]["search_mode"], "hybrid_rrf")
+
+        # 6. Explicit INR Credit Pack checkout + sequential invoice + CGST/SGST PDF
+        plans = client.get("/v1/billing/plans")
+        self.assertIn("pack_inr_2000", plans.json()["credit_packs"])
+        chk = client.post("/v1/billing/checkout", headers=headers, json={"gateway": "razorpay", "purpose": "token_topup", "credit_pack_id": "pack_inr_2000"})
+        self.assertEqual(chk.status_code, 201)
+        self.assertEqual(chk.json()["amount_minor"], 200000)
+        inv = client.get(f"/v1/billing/invoices/{chk.json()['gateway_order_id']}", headers=headers)
+        self.assertEqual(inv.status_code, 200)
+        self.assertIn(b"AA-2026-0001", inv.content)
+        self.assertIn(b"CGST", inv.content)
+
+        # 7. Right-to-Erasure wipes OLAP, RAG, schemas & connections cleanly
+        wipe = client.delete("/v1/workspace/data", headers=headers)
+        self.assertEqual(wipe.status_code, 200)
+        self.assertTrue(wipe.json()["ok"])
+        self.assertEqual(wipe.json()["rag_chunks_removed"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

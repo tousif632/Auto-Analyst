@@ -28,6 +28,7 @@ async def ask_ai(
         question=payload.question,
         sql_draft=payload.sql_draft,
         semantic_query=payload.semantic_query,
+        connection_id=payload.connection_id,
         privacy_mode_override=payload.privacy_mode_override,
     )
 

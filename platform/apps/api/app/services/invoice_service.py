@@ -63,6 +63,7 @@ def generate_invoice_pdf(
     status: str,
     gst_or_tax_id: str = "",
     tax_rate_pct: float = 18.0,
+    is_interstate: bool = False,
 ) -> bytes:
     """Generate a GST/VAT-ready PDF invoice for one-time licenses or credit top-ups."""
     total_major = amount_minor / 100.0
@@ -70,6 +71,15 @@ def generate_invoice_pdf(
     tax_amt = total_major - subtotal
     issued = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     sac_note = "SAC 998314 (Software / IT Services)" if currency.upper() == "INR" else "Digital Software / Credits"
+
+    if currency.upper() == "INR":
+        if is_interstate:
+            tax_line = f"IGST ({tax_rate_pct:.0f}%):    INR {tax_amt:,.2f}"
+        else:
+            half = tax_rate_pct / 2.0
+            tax_line = f"CGST ({half:.0f}%): INR {tax_amt / 2:,.2f}  |  SGST ({half:.0f}%): INR {tax_amt / 2:,.2f}"
+    else:
+        tax_line = f"Tax / VAT:      {currency.upper()} 0.00"
 
     lines = [
         "AUTO ANALYST PLATFORM - TAX INVOICE",
@@ -84,7 +94,7 @@ def generate_invoice_pdf(
         f"Description:    {purpose.replace('_', ' ').title()}",
         f"Classification: {sac_note}",
         f"Subtotal:       {currency.upper()} {subtotal:,.2f}",
-        f"Tax / GST:      {currency.upper()} {tax_amt:,.2f} ({tax_rate_pct:.0f}%)" if currency.upper() == "INR" else f"Tax / VAT:      {currency.upper()} 0.00",
+        tax_line,
         f"Total Paid:     {currency.upper()} {total_major:,.2f}",
         "------------------------------------------------------------------",
         "Zero-Trust Analytics Guarantee: Raw customer DBs never sent to LLMs.",

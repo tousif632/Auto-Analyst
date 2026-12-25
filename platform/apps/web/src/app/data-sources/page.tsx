@@ -70,7 +70,7 @@ export default function DataSourcesPage() {
         <div className="rounded-xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
           <h2 className="font-semibold">Upload Sales CSV (Amazon, Shopify, WooCommerce, Offline POS/Tally)</h2>
           <p className="text-xs text-slate-400">Customer emails & phones are SHA-256 salted-hashed immediately on ingest before entering analytics.</p>
-          <input type="file" accept=".csv" onChange={handleCSV} className="text-sm text-slate-300" />
+          <input type="file" accept=".csv,.xlsx,.xls" onChange={handleCSV} className="text-sm text-slate-300" />
           {uploadMsg && <div className="text-xs text-emerald-300">{uploadMsg}</div>}
         </div>
 

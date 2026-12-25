@@ -23,6 +23,36 @@ export default function DataStudioPage() {
     }
   }
 
+  async function handleCleanDownload() {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("drop_duplicates", "true");
+    fd.append("missing_strategy", "fill_median_mode");
+    fd.append("drop_pii_columns", String(dropPii));
+    try {
+      const { token } = await import("@/lib/api").then((m) => m.getAuthSession());
+      const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/v1";
+      const res = await fetch(`${base}/data-studio/clean`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Clean failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "cleaned_dataset.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg(`Downloaded cleaned_dataset.csv (${res.headers.get("X-Cleaned-Rows")} rows, PII stripped=${dropPii}).`);
+    } catch (e: any) {
+      setStatusMsg(`Error: ${e.message}`);
+    }
+  }
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -39,9 +69,14 @@ export default function DataStudioPage() {
             <input type="checkbox" checked={dropPii} onChange={(e) => setDropPii(e.target.checked)} />
             Auto-drop PII / secret columns (email, phone, PAN, Aadhaar, password_hash)
           </label>
-          <button onClick={handleProfile} disabled={!file} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
-            Inspect & Profile CSV
-          </button>
+          <div className="flex flex-wrap gap-3">
+            <button onClick={handleProfile} disabled={!file} className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50">
+              Inspect &amp; Profile CSV
+            </button>
+            <button onClick={handleCleanDownload} disabled={!file} className="rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-4 py-2 text-sm font-semibold text-indigo-300 hover:bg-indigo-500/25 disabled:opacity-50">
+              Clean &amp; Download CSV
+            </button>
+          </div>
           {statusMsg && <div className="text-xs text-emerald-300">{statusMsg}</div>}
         </div>
 
